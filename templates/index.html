@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API Deprecation Watcher</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:#0b0d12; --bg-2:#11141b; --card:#151923; --card-hi:#1b2030;
+    --border:#232839; --border-hi:#2e3447;
+    --fg:#eef2f7; --muted:#8b93a7; --muted-2:#5e6478;
+    --accent:#7c9cff; --accent-2:#5d7cff;
+    --ok:#34d399; --warn:#fbbf24; --bad:#fb7185;
+    --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.25);
+  }
+  * { box-sizing: border-box; }
+  html, body { height:100%; }
+  body {
+    margin:0; font-family: 'Inter', -apple-system, Segoe UI, sans-serif;
+    background: radial-gradient(1200px 600px at 20% -20%, #1a2040 0%, transparent 60%),
+                radial-gradient(1000px 500px at 100% 0%, #18223c 0%, transparent 55%),
+                var(--bg);
+    color:var(--fg); letter-spacing:-0.01em; -webkit-font-smoothing: antialiased;
+  }
+  code, .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+
+  /* Layout */
+  .shell { max-width: 1280px; margin: 0 auto; padding: 28px 28px 80px; }
+  .topbar {
+    display:flex; justify-content:space-between; align-items:center;
+    padding: 20px 28px; border-bottom:1px solid var(--border);
+    backdrop-filter: blur(8px); position:sticky; top:0; z-index:10;
+    background: rgba(11,13,18,.75);
+  }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:16px; }
+  .brand .dot { width:10px; height:10px; border-radius:50%; background:linear-gradient(135deg,var(--accent),var(--ok)); box-shadow:0 0 14px var(--accent); }
+  .topbar .meta { color:var(--muted); font-size:13px; }
+
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing:-0.02em; }
+  .subtitle { color:var(--muted); font-size:13px; margin-bottom:28px; }
+  section { margin-top:36px; }
+  section h2 { font-size: 14px; margin: 0 0 14px; text-transform: uppercase;
+               letter-spacing: 0.08em; color: var(--muted); font-weight:600; }
+
+  /* Search + filters */
+  .toolbar {
+    display:flex; gap:10px; flex-wrap:wrap; align-items:center;
+    background: var(--card); border:1px solid var(--border);
+    border-radius:14px; padding:10px; box-shadow: var(--shadow);
+    position:sticky; top:70px; z-index:5;
+  }
+  .search {
+    flex:1; min-width: 240px; display:flex; align-items:center; gap:8px;
+    background: var(--bg-2); border:1px solid var(--border);
+    border-radius:10px; padding: 8px 12px;
+  }
+  .search:focus-within { border-color: var(--accent); }
+  .search input {
+    flex:1; background:transparent; border:none; outline:none;
+    color:var(--fg); font-size:14px; font-family:inherit;
+  }
+  .search svg { width:16px; height:16px; color:var(--muted); flex:none; }
+  .pill {
+    background: var(--bg-2); border:1px solid var(--border); color:var(--muted);
+    padding:7px 14px; border-radius:999px; font-size:12px; font-weight:500;
+    cursor:pointer; transition: all .15s ease;
+  }
+  .pill:hover { color: var(--fg); border-color: var(--border-hi); }
+  .pill.active {
+    background: var(--accent); color:#0b1020; border-color:var(--accent);
+    box-shadow: 0 0 0 4px rgba(124,156,255,.12);
+  }
+  .pill.active.deprecated { background: var(--bad); border-color: var(--bad); color:#1a0a0e; box-shadow:0 0 0 4px rgba(251,113,133,.12); }
+  .pill.active.unreachable { background: var(--warn); border-color: var(--warn); color:#1a1306; box-shadow:0 0 0 4px rgba(251,191,36,.12); }
+  .pill.active.active-status { background: var(--ok); border-color: var(--ok); color:#061a10; box-shadow:0 0 0 4px rgba(52,211,153,.12); }
+
+  /* Tiles */
+  .tiles { display:grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap:18px; margin-top:20px; }
+  .tile {
+    background: var(--card); border:1px solid var(--border);
+    border-radius:16px; padding:20px; display:flex; flex-direction:column; gap:14px;
+    box-shadow: var(--shadow); transition: border-color .15s ease;
+  }
+  .tile:hover { border-color: var(--border-hi); }
+  .tile-head { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
+  .tile h3 { margin:0; font-size:16px; font-weight:600; text-transform:capitalize; letter-spacing:-0.01em; }
+  .provider-icon {
+    width:34px; height:34px; border-radius:9px; display:flex; align-items:center;
+    justify-content:center; font-weight:700; font-size:13px;
+    background: linear-gradient(135deg, var(--card-hi), var(--bg-2));
+    border:1px solid var(--border); color: var(--fg);
+  }
+  .counts { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .count {
+    font-size:11px; padding:3px 9px; border-radius:999px; font-weight:500;
+    background: var(--bg-2); border:1px solid var(--border); color: var(--muted);
+  }
+  .count.active { color: var(--ok); border-color: rgba(52,211,153,.25); background: rgba(52,211,153,.06); }
+  .count.deprecated { color: var(--bad); border-color: rgba(251,113,133,.25); background: rgba(251,113,133,.08); }
+  .count.unreachable { color: var(--warn); border-color: rgba(251,191,36,.25); background: rgba(251,191,36,.07); }
+
+  .tile-actions { display:flex; gap:8px; flex-wrap:wrap; }
+
+  .model-list {
+    display:flex; flex-direction:column; gap:4px;
+    max-height: 380px; overflow-y: auto; padding-right:4px;
+  }
+  .model-list::-webkit-scrollbar { width:8px; }
+  .model-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+  .model {
+    display:flex; justify-content:space-between; align-items:center; gap:8px;
+    padding: 9px 11px; border-radius:9px;
+    background: var(--bg-2); border:1px solid transparent;
+    font-size:13px; transition: background .12s;
+  }
+  .model:hover { background: var(--card-hi); border-color: var(--border); }
+  .model.hl-deprecated { background: rgba(251,113,133,.07); border-left:3px solid var(--bad); }
+  .model.hl-unreachable { background: rgba(251,191,36,.07); border-left:3px solid var(--warn); }
+  .model .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+  .status {
+    font-size:10px; padding:3px 8px; border-radius:5px; font-weight:600;
+    text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .status.active { background: rgba(52,211,153,.14); color: var(--ok); }
+  .status.deprecated { background: rgba(251,113,133,.14); color: var(--bad); }
+  .status.unreachable { background: rgba(251,191,36,.14); color: var(--warn); }
+  .status.unknown { background: var(--border); color: var(--muted); }
+
+  /* Forms / buttons */
+  button, .btn {
+    background: var(--accent); color:#0b1020; border:none; padding:9px 16px;
+    border-radius:10px; font-weight:600; font-size:13px; cursor:pointer;
+    transition: all .15s; font-family:inherit;
+  }
+  button:hover { background: var(--accent-2); transform: translateY(-1px); }
+  button.ghost { background: transparent; color:var(--fg); border:1px solid var(--border); }
+  button.ghost:hover { border-color: var(--border-hi); background: var(--card-hi); transform:none; }
+  button.danger {
+    background: transparent; color: var(--bad);
+    border:1px solid rgba(251,113,133,.25);
+    padding:3px 10px; font-size:11px; font-weight:500;
+  }
+  button.danger:hover { background: rgba(251,113,133,.1); transform:none; }
+  button.danger-solid { background: var(--bad); color:#1a0a0e; border:none; }
+  button.danger-solid:hover { background:#fb6074; transform: translateY(-1px); }
+
+  input[type=text], input[type=email], input[type=password] {
+    background: var(--bg-2); border:1px solid var(--border); color: var(--fg);
+    padding: 9px 12px; border-radius:10px; font-size:13.5px; font-family:inherit;
+    outline:none; transition:border-color .15s;
+  }
+  input:focus { border-color: var(--accent); }
+
+  form.inline { display:inline; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+
+  /* Cards for subscribe / admin */
+  .card {
+    background: var(--card); border:1px solid var(--border);
+    border-radius:14px; padding: 20px; box-shadow: var(--shadow);
+  }
+  .card .hdr { display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; }
+  .card h3 { margin:0; font-size:15px; font-weight:600; }
+
+  .grid-2 { display:grid; grid-template-columns: 1fr 1fr; gap:18px; }
+  @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
+
+  .flash { padding: 12px 16px; border-radius:10px; margin-bottom:12px; font-size:13.5px; }
+  .flash.ok { background: rgba(52,211,153,.1); color: var(--ok); border:1px solid rgba(52,211,153,.2); }
+  .flash.error { background: rgba(251,113,133,.1); color: var(--bad); border:1px solid rgba(251,113,133,.2); }
+
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--border); }
+  th { color:var(--muted); font-weight:500; font-size:12px; text-transform:uppercase; letter-spacing:0.05em; }
+  tr:last-child td { border-bottom:none; }
+
+  .muted { color:var(--muted); font-size:12.5px; }
+  details summary { cursor:pointer; color: var(--muted); padding: 6px 0; }
+  details summary:hover { color: var(--fg); }
+
+  .empty-state { text-align:center; padding:40px 20px; color:var(--muted); background: var(--card); border:1px dashed var(--border); border-radius:14px; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="brand"><span class="dot"></span>API Deprecation Watcher</div>
+  <div class="meta">Probe-based · {{ subscribers|length }} subscriber(s)</div>
+</div>
+
+<main class="shell">
+
+<h1>Provider catalog</h1>
+<div class="subtitle">Each model below was probed with a minimal prompt. Status comes from the provider's own response — nothing hardcoded.</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}
+{% endwith %}
+
+<div class="toolbar">
+  <div class="search">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+    <input id="searchBox" type="text" placeholder="Search models across all providers…" autocomplete="off">
+  </div>
+  <span class="pill active" data-filter="all">All</span>
+  <span class="pill" data-filter="issues">Issues</span>
+  <span class="pill" data-filter="deprecated">Deprecated</span>
+  <span class="pill" data-filter="unreachable">Unreachable</span>
+  <span class="pill" data-filter="active">Active</span>
+</div>
+
+<section style="margin-top:20px">
+  <div class="tiles" id="tiles">
+    {% for provider, models in catalog.items() %}
+    {% set c = counts[provider] %}
+    <div class="tile" data-provider="{{ provider }}">
+      <div class="tile-head">
+        <div style="display:flex; gap:12px; align-items:flex-start">
+          <div class="provider-icon">{{ provider[0]|upper }}</div>
+          <div>
+            <h3>{{ provider }}</h3>
+            <div class="counts">
+              {% if c.deprecated %}<span class="count deprecated">{{ c.deprecated }} deprecated</span>{% endif %}
+              {% if c.unreachable %}<span class="count unreachable">{{ c.unreachable }} unreachable</span>{% endif %}
+              <span class="count active">{{ c.active }} active</span>
+              {% if c.unknown %}<span class="count">{{ c.unknown }} unknown</span>{% endif %}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {% if c.deprecated %}
+      <div class="tile-actions">
+        <form class="inline" method="post"
+              action="{{ url_for('admin_delete_deprecated', provider=provider) }}"
+              onsubmit="return confirmBulk(this, {{ c.deprecated }}, '{{ provider }}')">
+          <input type="hidden" name="admin_token" class="admin-token-field">
+          <button class="danger-solid" type="submit">Delete {{ c.deprecated }} deprecated</button>
+        </form>
+      </div>
+      {% endif %}
+
+      <div class="model-list">
+        {% for m in models %}
+        <div class="model hl-{{ m.status }}" data-status="{{ m.status }}" data-name="{{ m.name|lower }}">
+          <span class="name" title="{{ m.last_note or '' }}">
+            {{ m.name }}
+            <span class="muted mono" style="font-size:10px"> · {{ m.category or 'model' }}</span>
+          </span>
+          <span class="row" style="gap:6px">
+            <span class="status {{ m.status }}">{{ m.status }}</span>
+            <form class="inline" method="post"
+                  action="{{ url_for('admin_delete_model', model_id=m.id) }}"
+                  onsubmit="return confirmDelete(this)">
+              <input type="hidden" name="admin_token" class="admin-token-field">
+              <button class="danger" type="submit">×</button>
+            </form>
+          </span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div id="emptyState" class="empty-state" style="display:none; margin-top:20px">
+    No models match your filter.
+  </div>
+</section>
+
+<section>
+  <div class="grid-2">
+    <div class="card">
+      <div class="hdr"><h3>Subscribe</h3><span class="muted">Weekly digest</span></div>
+      <form method="post" action="{{ url_for('subscribe') }}" class="row">
+        <input type="email" name="email" placeholder="you@example.com" required style="flex:1; min-width:200px">
+        <button type="submit">Subscribe</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="hdr"><h3>Admin</h3><span class="muted">Token is stored locally</span></div>
+      <div class="row">
+        <input type="password" id="adminToken" placeholder="admin token" style="flex:1; min-width:180px">
+        <button class="ghost" type="button" onclick="saveToken()">Save</button>
+        <button type="button" onclick="runNow()">Run check now</button>
+      </div>
+      <form method="post" action="{{ url_for('admin_add_model') }}" class="row" style="margin-top:12px">
+        <input type="hidden" name="admin_token" class="admin-token-field">
+        <input type="text" name="provider" placeholder="provider" required>
+        <input type="text" name="name" placeholder="model id (e.g. gpt-4o)" required style="flex:1; min-width:140px">
+        <select name="category" style="background:var(--bg-2); border:1px solid var(--border); color:var(--fg); padding:9px; border-radius:10px">
+          <option value="model">model</option>
+          <option value="embedding">embedding</option>
+          <option value="image">image</option>
+          <option value="video">video</option>
+          <option value="audio">audio</option>
+          <option value="music">music</option>
+          <option value="moderation">moderation</option>
+        </select>
+        <button class="ghost" type="submit">Add model</button>
+      </form>
+    </div>
+  </div>
+</section>
+
+<section>
+  <details>
+    <summary>Recent check log ({{ logs|length }})</summary>
+    <div class="card" style="margin-top:10px">
+    <table>
+      <thead><tr><th>Time (UTC)</th><th>Provider</th><th>Summary</th></tr></thead>
+      <tbody>
+      {% for l in logs %}
+        <tr><td class="mono muted">{{ l.run_at }}</td><td>{{ l.provider }}</td><td class="mono">{{ l.summary }}</td></tr>
+      {% else %}
+        <tr><td colspan="3" class="muted">No runs yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </details>
+</section>
+
+</main>
+
+<script>
+  function token() { return localStorage.getItem("adminToken") || ""; }
+  function saveToken() {
+    const v = document.getElementById("adminToken").value.trim();
+    localStorage.setItem("adminToken", v);
+    document.querySelectorAll(".admin-token-field").forEach(i => i.value = v);
+    flash("Admin token saved locally.");
+  }
+  function flash(msg) {
+    const d = document.createElement("div");
+    d.className = "flash ok";
+    d.textContent = msg;
+    document.querySelector("main").prepend(d);
+    setTimeout(() => d.remove(), 2500);
+  }
+
+  let currentFilter = "all";
+
+  function applyView() {
+    const q = document.getElementById("searchBox").value.trim().toLowerCase();
+    let visible = 0;
+    document.querySelectorAll(".tile").forEach(tile => {
+      let tileMatches = 0;
+      tile.querySelectorAll(".model").forEach(row => {
+        const s = row.dataset.status;
+        const name = row.dataset.name;
+        let show = true;
+        if (currentFilter === "deprecated") show = s === "deprecated";
+        else if (currentFilter === "unreachable") show = s === "unreachable";
+        else if (currentFilter === "issues") show = s === "deprecated" || s === "unreachable";
+        else if (currentFilter === "active") show = s === "active";
+        if (show && q) show = name.includes(q);
+        row.style.display = show ? "" : "none";
+        if (show) tileMatches++;
+      });
+      tile.style.display = tileMatches === 0 && (q || currentFilter !== "all") ? "none" : "";
+      if (tile.style.display !== "none") visible++;
+    });
+    document.getElementById("emptyState").style.display = visible === 0 ? "" : "none";
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    document.getElementById("adminToken").value = token();
+    document.querySelectorAll(".admin-token-field").forEach(i => i.value = token());
+    document.querySelectorAll(".pill").forEach(p => {
+      p.addEventListener("click", () => {
+        document.querySelectorAll(".pill").forEach(x => {
+          x.classList.remove("active","deprecated","unreachable","active-status");
+        });
+        p.classList.add("active");
+        const f = p.dataset.filter;
+        if (f === "deprecated") p.classList.add("deprecated");
+        if (f === "unreachable") p.classList.add("unreachable");
+        if (f === "active") p.classList.add("active-status");
+        currentFilter = f;
+        applyView();
+      });
+    });
+    document.getElementById("searchBox").addEventListener("input", applyView);
+  });
+
+  function confirmDelete(form) {
+    if (!confirm("Delete this model from the catalog?")) return false;
+    form.querySelector(".admin-token-field").value = token();
+    return true;
+  }
+  function confirmBulk(form, n, provider) {
+    if (!confirm(`Delete all ${n} deprecated models from ${provider}?`)) return false;
+    form.querySelector(".admin-token-field").value = token();
+    return true;
+  }
+  async function runNow() {
+    flash("Running checks…");
+    const res = await fetch("/admin/run-now", { method:"POST", headers:{ "X-Admin-Token": token() }});
+    if (!res.ok) { alert("Run failed: " + res.status); return; }
+    const data = await res.json();
+    alert("Run complete:\n" + JSON.stringify(data.results, null, 2));
+    location.reload();
+  }
+</script>
+</body>
+</html>
